@@ -1,0 +1,6 @@
+{
+  "name": "DashPlayer",
+  "description": "Car dashboard player for Android with GPS speedometer, background YouTube player, Google Maps navigation, Bluetooth auto-launch, and adaptive UI scaling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
