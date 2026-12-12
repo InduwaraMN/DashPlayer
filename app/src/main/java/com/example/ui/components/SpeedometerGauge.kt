@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -90,7 +91,7 @@ fun SpeedometerGauge(
     onResetTrip: () -> Unit,
     modifier: Modifier = Modifier,
     maxSpeed: Int = if (speedUnit == SpeedUnit.KMH) 200 else 140,
-    sizeDp: Dp = 280.dp
+    sizeDp: Dp = 340.dp
 ) {
     val dialConfig = calculateDialTickConfig(maxSpeed)
     val displaySpeed = (speedState.currentSpeedKmh * speedUnit.factorFromKmh).coerceAtLeast(0f)
@@ -136,47 +137,79 @@ fun SpeedometerGauge(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(6.dp)
+                .padding(2.dp)
         ) {
             val radius = size.minDimension / 2f
-            val strokeWidth = (radius * 0.08f).coerceIn(7.dp.toPx(), 14.dp.toPx())
-            val arcRadius = radius - strokeWidth / 2f - 4.dp.toPx()
+            val strokeWidth = (radius * 0.08f).coerceIn(7.dp.toPx(), 15.dp.toPx())
+            val arcRadius = radius - strokeWidth / 2f - 2.dp.toPx()
             val arcDiameter = arcRadius * 2f
             val topLeft = Offset(center.x - arcRadius, center.y - arcRadius)
             val arcSize = Size(arcDiameter, arcDiameter)
 
-            val startAngle = 150f
-            val totalSweep = 240f
+            val startAngle = 135f
+            val totalSweep = 270f // 3/4 circle gauge (90-degree bottom opening)
 
-            // 1. Dial face radial cockpit backdrop
-            drawCircle(
+            // 1. 3/4-circle cockpit dial backdrop
+            val sectorPath = Path().apply {
+                moveTo(center.x, center.y)
+                arcTo(
+                    rect = Rect(center = center, radius = radius),
+                    startAngleDegrees = startAngle,
+                    sweepAngleDegrees = totalSweep,
+                    forceMoveTo = false
+                )
+                close()
+            }
+            drawPath(
+                path = sectorPath,
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF171D28),
-                        Color(0xFF0C1017),
+                        Color(0xFF1A2230),
+                        Color(0xFF0D121A),
                         Color(0xFF05070B)
                     ),
                     center = center,
                     radius = radius
+                )
+            )
+
+            // Subtle inner dark core behind hub & bottom wedge readout
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF141A24).copy(alpha = 0.92f),
+                        Color(0xFF090C12).copy(alpha = 0.72f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = arcRadius * 0.62f
                 ),
-                radius = radius,
+                radius = arcRadius * 0.62f,
                 center = center
             )
 
-            // Outer metallic bezel ring
-            drawCircle(
-                color = Color.White.copy(alpha = 0.14f),
-                radius = radius - 1.dp.toPx(),
-                center = center,
-                style = Stroke(width = 2.dp.toPx())
+            // Outer 3/4-circle metallic bezel arc
+            val bezelRadius = radius - 1.5.dp.toPx()
+            drawArc(
+                color = Color.White.copy(alpha = 0.18f),
+                startAngle = startAngle,
+                sweepAngle = totalSweep,
+                useCenter = false,
+                topLeft = Offset(center.x - bezelRadius, center.y - bezelRadius),
+                size = Size(bezelRadius * 2f, bezelRadius * 2f),
+                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // Subtle inner guide ring
-            drawCircle(
-                color = Color.White.copy(alpha = 0.05f),
-                radius = arcRadius * 0.60f,
-                center = center,
-                style = Stroke(width = 1.dp.toPx())
+            // Subtle inner 3/4-circle guide arc
+            val guideRadius = arcRadius * 0.58f
+            drawArc(
+                color = Color.White.copy(alpha = 0.06f),
+                startAngle = startAngle,
+                sweepAngle = totalSweep,
+                useCenter = false,
+                topLeft = Offset(center.x - guideRadius, center.y - guideRadius),
+                size = Size(guideRadius * 2f, guideRadius * 2f),
+                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
             )
 
             // 2. Speedometer arc track
@@ -234,7 +267,7 @@ fun SpeedometerGauge(
             val majorCount = dialConfig.majorCount
             val subDivisions = dialConfig.subDivisions
             val totalTicks = majorCount * subDivisions
-            val numberFontSize = (radius.toDp().value * 0.095f).coerceIn(9f, 13f).sp
+            val numberFontSize = (radius.toDp().value * 0.105f).coerceIn(11f, 16f).sp
 
             for (i in 0..totalTicks) {
                 val fraction = i.toFloat() / totalTicks
@@ -245,9 +278,9 @@ fun SpeedometerGauge(
                 val isMedium = subDivisions == 4 && i % 2 == 0
                 val outerR = arcRadius - strokeWidth * 0.45f
                 val tickLen = when {
-                    isMajor -> radius * 0.11f
-                    isMedium -> radius * 0.07f
-                    else -> radius * 0.04f
+                    isMajor -> radius * 0.115f
+                    isMedium -> radius * 0.072f
+                    else -> radius * 0.042f
                 }
                 val innerR = outerR - tickLen
 
@@ -305,7 +338,7 @@ fun SpeedometerGauge(
 
             // 4. Tapered Analog Needle
             val needleAngle = startAngle + totalSweep * animatedSpeedProgress
-            val needleTipLength = arcRadius - radius * 0.07f
+            val needleTipLength = arcRadius - radius * 0.06f
             val needleTailLength = radius * 0.16f
             val baseHalfWidth = (radius * 0.034f).coerceIn(2.5.dp.toPx(), 6.dp.toPx())
             val tipHalfWidth = 0.9.dp.toPx()
@@ -390,7 +423,7 @@ fun SpeedometerGauge(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = sizeDp * 0.24f)
+                .padding(top = sizeDp * 0.23f)
         ) {
             Surface(
                 color = Color.Black.copy(alpha = 0.45f),
@@ -449,14 +482,14 @@ fun SpeedometerGauge(
             }
         }
 
-        // Bottom Wedge: Compact Digital Speed Readout + HUD / Reset Controls
-        val digitalFontSize = (sizeDp.value * 0.105f).coerceIn(22f, 34f).sp
-        val actionBtnSize = (sizeDp.value * 0.11f).coerceIn(28f, 36.dp.value).dp
+        // Bottom Wedge: Compact Digital Speed Readout + HUD / Reset Controls inside 90° opening
+        val digitalFontSize = (sizeDp.value * 0.12f).coerceIn(26f, 44f).sp
+        val actionBtnSize = (sizeDp.value * 0.105f).coerceIn(28f, 38.dp.value).dp
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 4.dp)
+                .padding(bottom = 6.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.Bottom,

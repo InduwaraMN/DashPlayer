@@ -104,9 +104,9 @@ fun DashboardScreen(
     }
 
     val gaugeSize: Dp = if (isLandscape) {
-        (280.dp * effectiveScaleFactor).coerceIn(200.dp, 360.dp)
+        (350.dp * effectiveScaleFactor).coerceIn(230.dp, 460.dp)
     } else {
-        (295.dp * effectiveScaleFactor).coerceIn(210.dp, 340.dp)
+        (370.dp * effectiveScaleFactor).coerceIn(260.dp, 430.dp)
     }
 
     Box(
@@ -166,15 +166,15 @@ fun DashboardScreen(
                         .fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Left Side: Needle Speedometer Gauge
+                    // Left Side: 3/4-Circle Needle Speedometer Gauge
                     BoxWithConstraints(
                         modifier = Modifier
-                            .weight(1.05f)
+                            .weight(1.25f)
                             .fillMaxHeight(),
                         contentAlignment = Alignment.Center
                     ) {
                         val availableSize = minOf(maxWidth, maxHeight)
-                        val adaptiveGaugeSize = (availableSize * effectiveScaleFactor).coerceIn(200.dp, 390.dp)
+                        val adaptiveGaugeSize = (availableSize * effectiveScaleFactor).coerceIn(230.dp, 460.dp)
                         SpeedometerGauge(
                             speedState = speedState,
                             speedUnit = speedUnit,
@@ -190,7 +190,7 @@ fun DashboardScreen(
                     // Right Side: Media Player + Google Maps Cards
                     Column(
                         modifier = Modifier
-                            .weight(1.15f)
+                            .weight(0.95f)
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -230,16 +230,23 @@ fun DashboardScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    SpeedometerGauge(
-                        speedState = speedState,
-                        speedUnit = speedUnit,
-                        speedLimitKmh = speedLimit,
-                        isHudMode = isHudMode,
-                        onToggleHud = { viewModel.toggleHud() },
-                        onResetTrip = { viewModel.resetTrip() },
-                        maxSpeed = maxSpeedScale,
-                        sizeDp = gaugeSize
-                    )
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val portraitGaugeSize = (maxWidth * 0.96f * effectiveScaleFactor)
+                            .coerceIn(260.dp, maxOf(gaugeSize, 430.dp))
+                        SpeedometerGauge(
+                            speedState = speedState,
+                            speedUnit = speedUnit,
+                            speedLimitKmh = speedLimit,
+                            isHudMode = isHudMode,
+                            onToggleHud = { viewModel.toggleHud() },
+                            onResetTrip = { viewModel.resetTrip() },
+                            maxSpeed = maxSpeedScale,
+                            sizeDp = portraitGaugeSize
+                        )
+                    }
 
                     MediaPlayerCard(
                         onOpenSearchDialog = { showSearchMediaDialog = true },
