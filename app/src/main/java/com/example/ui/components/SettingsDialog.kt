@@ -50,7 +50,8 @@ fun SettingsDialog(
     onOpenVolumeControl: (() -> Unit)? = null,
     onOpenYouTubeSync: (() -> Unit)? = null,
     hasMediaAccess: Boolean = false,
-    onGrantMediaAccess: (() -> Unit)? = null
+    onGrantMediaAccess: (() -> Unit)? = null,
+    onShareApp: (() -> Unit)? = null
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -564,6 +565,39 @@ fun SettingsDialog(
                         }
                         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SectionHeader(title = "SHARE APP", icon = Icons.Default.Share)
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onShareApp?.invoke()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("settings_share_app_btn"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "SHARE DASHPLAYER APP",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

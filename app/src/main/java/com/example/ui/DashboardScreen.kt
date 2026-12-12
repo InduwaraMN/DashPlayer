@@ -71,6 +71,7 @@ fun DashboardScreen(
     var showAllAppsDialog by remember { mutableStateOf(false) }
     var showVolumeDialog by remember { mutableStateOf(false) }
     var showYouTubeSyncDialog by remember { mutableStateOf(false) }
+    var showShareAppDialog by remember { mutableStateOf(false) }
 
     // Live Clock State
     var currentTimeString by remember { mutableStateOf("") }
@@ -325,7 +326,15 @@ fun DashboardScreen(
             onOpenVolumeControl = { showVolumeDialog = true },
             onOpenYouTubeSync = { showYouTubeSyncDialog = true },
             hasMediaAccess = youtubeSyncState.hasNotificationPermission,
-            onGrantMediaAccess = { viewModel.openMediaAccessSettings() }
+            onGrantMediaAccess = { viewModel.openMediaAccessSettings() },
+            onShareApp = { showShareAppDialog = true }
+        )
+    }
+
+    // Share App Dialog
+    if (showShareAppDialog) {
+        ShareAppDialog(
+            onDismiss = { showShareAppDialog = false }
         )
     }
 
