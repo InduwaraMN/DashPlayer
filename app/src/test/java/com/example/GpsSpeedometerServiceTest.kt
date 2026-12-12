@@ -209,4 +209,43 @@ class GpsSpeedometerServiceTest {
         assertFalse("Trip should be inactive after stopTripData", stopped.isTripActive)
         assertEquals(0f, stopped.topSpeedKmh, 0.001f)
     }
+
+    @Test
+    fun testFuelMileageAutoAccumulatesGpsDistanceAndSurvivesTripReset() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        com.example.fuel.FuelMileageManager.resetForTesting()
+        com.example.fuel.FuelMileageManager.startFuelAmount(app, 20.0)
+
+        val t0 = 5_000_000L
+        val loc1 = Location(LocationManager.GPS_PROVIDER).apply {
+            latitude = 37.7749
+            longitude = -122.4194
+            speed = 20.0f
+            accuracy = 4.0f
+            time = t0
+        }
+        service.onLocationChanged(loc1)
+
+        // ~1.0 km north in 50 seconds (20 m/s = 72 km/h)
+        val loc2 = Location(LocationManager.GPS_PROVIDER).apply {
+            latitude = 37.7839
+            longitude = -122.4194
+            speed = 20.0f
+            accuracy = 4.0f
+            time = t0 + 50_000L
+        }
+        service.onLocationChanged(loc2)
+
+        val distAfterFirstLeg = com.example.fuel.FuelMileageManager.state.value.distanceKm
+        assertTrue("GPS distance should auto-accumulate (~1 km)", distAfterFirstLeg in 0.90..1.10)
+
+        // Resetting trip odometer should NOT wipe active fuel mileage distance
+        service.resetTripData()
+        assertEquals(0f, GpsSpeedometerService.speedometerState.value.tripDistanceKm, 0.001f)
+        assertEquals(
+            distAfterFirstLeg,
+            com.example.fuel.FuelMileageManager.state.value.distanceKm,
+            0.001
+        )
+    }
 }

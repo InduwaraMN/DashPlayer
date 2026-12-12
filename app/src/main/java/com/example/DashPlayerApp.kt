@@ -21,11 +21,30 @@ class DashPlayerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        val migration1To2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fuel_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `startFuelLiters` REAL NOT NULL,
+                        `addedFuelLiters` REAL NOT NULL,
+                        `totalFuelLiters` REAL NOT NULL,
+                        `distanceKm` REAL NOT NULL,
+                        `kmPerLiter` REAL NOT NULL,
+                        `unitName` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         database = Room.databaseBuilder(
             applicationContext,
             AppDatabase::class.java,
             "dashplayer_db"
-        ).fallbackToDestructiveMigration().build()
+        ).addMigrations(migration1To2).fallbackToDestructiveMigration().build()
 
         createNotificationChannels()
     }

@@ -64,6 +64,8 @@ fun DashboardScreen(
     val connectedBtDevice by viewModel.connectedBtDevice.collectAsStateWithLifecycle()
     val youtubeSyncState by viewModel.youtubeSyncState.collectAsStateWithLifecycle()
     val shouldShowMediaAccessPrompt by viewModel.shouldShowMediaAccessPrompt.collectAsStateWithLifecycle()
+    val fuelMileageState by viewModel.fuelMileageState.collectAsStateWithLifecycle()
+    val fuelLogs by viewModel.fuelLogs.collectAsStateWithLifecycle()
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showTripHistoryDialog by remember { mutableStateOf(false) }
@@ -72,6 +74,7 @@ fun DashboardScreen(
     var showVolumeDialog by remember { mutableStateOf(false) }
     var showYouTubeSyncDialog by remember { mutableStateOf(false) }
     var showShareAppDialog by remember { mutableStateOf(false) }
+    var showFuelMileageDialog by remember { mutableStateOf(false) }
 
     // Live Clock State
     var currentTimeString by remember { mutableStateOf("") }
@@ -272,6 +275,7 @@ fun DashboardScreen(
                 onOpenTripHistory = { showTripHistoryDialog = true },
                 onOpenAllApps = { showAllAppsDialog = true },
                 onOpenVolume = { showVolumeDialog = true },
+                onOpenFuelCalculator = { showFuelMileageDialog = true },
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars)
@@ -335,6 +339,24 @@ fun DashboardScreen(
     if (showShareAppDialog) {
         ShareAppDialog(
             onDismiss = { showShareAppDialog = false }
+        )
+    }
+
+    // Fuel Mileage Calculator Dialog
+    if (showFuelMileageDialog) {
+        FuelMileageDialog(
+            fuelState = fuelMileageState,
+            fuelLogs = fuelLogs,
+            speedState = speedState,
+            onStartFuelAmount = { viewModel.startFuelAmount(it) },
+            onAddFuel = { viewModel.addFuel(it) },
+            onFuelEmpty = { viewModel.markFuelEmpty() },
+            onResetSession = { viewModel.resetFuelSession() },
+            onChangeFuelUnit = { viewModel.setFuelUnit(it) },
+            onSetManualDistance = { viewModel.setManualFuelDistance(it) },
+            onDeleteFuelLog = { viewModel.deleteFuelLog(it) },
+            onClearAllFuelLogs = { viewModel.clearAllFuelLogs() },
+            onDismiss = { showFuelMileageDialog = false }
         )
     }
 

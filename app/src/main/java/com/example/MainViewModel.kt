@@ -8,6 +8,9 @@ import com.example.audio.VolumeState
 import com.example.bluetooth.BluetoothHelper
 import com.example.bluetooth.PairedBluetoothDevice
 import com.example.data.*
+import com.example.fuel.FuelMileageManager
+import com.example.fuel.FuelMileageState
+import com.example.fuel.FuelUnit
 import com.example.speedometer.SpeedometerManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,6 +26,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val bluetoothHelper = BluetoothHelper(application)
     val volumeManager = VolumeManager(application)
     private val tripDao: TripDao = DashPlayerApp.database.tripDao()
+    private val fuelLogDao: FuelLogDao = DashPlayerApp.database.fuelLogDao()
 
     val speedometerState = speedometerManager.state
     val volumeState: StateFlow<VolumeState> = volumeManager.volumeState
@@ -30,6 +34,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val trips: StateFlow<List<TripEntity>> = tripDao.getAllTrips()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val fuelLogs: StateFlow<List<FuelLogEntity>> = fuelLogDao.getAllFuelLogs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val fuelMileageState: StateFlow<FuelMileageState> = FuelMileageManager.state
 
     private val _speedUnit = MutableStateFlow(prefs.speedUnit)
     val speedUnit: StateFlow<SpeedUnit> = _speedUnit.asStateFlow()
@@ -80,6 +89,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         androidx.core.content.ContextCompat.checkSelfPermission(
             application, android.Manifest.permission.ACCESS_COARSE_LOCATION
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        FuelMileageManager.init(application)
 
         if (prefs.isSimulationMode) {
             speedometerManager.toggleSimulation(true)
@@ -155,6 +166,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllTrips() {
         viewModelScope.launch {
             tripDao.clearAllTrips()
+        }
+    }
+
+    fun startFuelAmount(amountInSelectedUnit: Double) {
+        FuelMileageManager.startFuelAmount(getApplication(), amountInSelectedUnit)
+        if (!_isSimulationMode.value) {
+            speedometerManager.startListening()
+        }
+    }
+
+    fun addFuel(amountInSelectedUnit: Double) {
+        FuelMileageManager.addFuel(getApplication(), amountInSelectedUnit)
+        if (!_isSimulationMode.value) {
+            speedometerManager.startListening()
+        }
+    }
+
+    fun markFuelEmpty() {
+        val log = FuelMileageManager.markFuelEmpty(getApplication())
+        if (log != null) {
+            viewModelScope.launch {
+                fuelLogDao.insertFuelLog(log)
+            }
+        }
+    }
+
+    fun resetFuelSession() {
+        FuelMileageManager.resetSession(getApplication())
+    }
+
+    fun setFuelUnit(unit: FuelUnit) {
+        FuelMileageManager.setFuelUnit(getApplication(), unit)
+    }
+
+    fun setManualFuelDistance(distanceInSelectedUnit: Double) {
+        FuelMileageManager.setManualDistance(getApplication(), distanceInSelectedUnit)
+    }
+
+    fun deleteFuelLog(id: Long) {
+        viewModelScope.launch {
+            fuelLogDao.deleteFuelLog(id)
+        }
+    }
+
+    fun clearAllFuelLogs() {
+        viewModelScope.launch {
+            fuelLogDao.clearAllFuelLogs()
         }
     }
 

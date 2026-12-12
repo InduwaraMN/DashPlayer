@@ -28,6 +28,7 @@ fun QuickAppsDock(
     onOpenTripHistory: () -> Unit,
     onOpenAllApps: () -> Unit,
     onOpenVolume: () -> Unit,
+    onOpenFuelCalculator: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -88,6 +89,15 @@ fun QuickAppsDock(
                 onClick = onOpenTripHistory,
                 testTag = "dock_history_button"
             )
+            if (onOpenFuelCalculator != null) {
+                DockItem(
+                    icon = Icons.Default.LocalGasStation,
+                    label = "Fuel",
+                    color = Color(0xFFFFB300),
+                    onClick = onOpenFuelCalculator,
+                    testTag = "dock_fuel_button"
+                )
+            }
             DockItem(
                 icon = Icons.Default.Settings,
                 label = "Config",

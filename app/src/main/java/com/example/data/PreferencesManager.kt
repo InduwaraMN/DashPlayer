@@ -41,6 +41,14 @@ class PreferencesManager(context: Context) {
         private const val KEY_SIMULATION_MODE = "simulation_mode"
         private const val KEY_SPEED_COMPENSATED_VOL = "speed_compensated_volume"
         private const val KEY_MEDIA_ACCESS_PROMPT_DISMISSED = "media_access_prompt_dismissed"
+        private const val KEY_FUEL_UNIT = "fuel_unit"
+        private const val KEY_FUEL_TRACKING = "fuel_tracking"
+        private const val KEY_FUEL_FINALIZED = "fuel_finalized"
+        private const val KEY_FUEL_START_LITERS = "fuel_start_liters"
+        private const val KEY_FUEL_ADDED_LITERS = "fuel_added_liters"
+        private const val KEY_FUEL_DISTANCE_KM = "fuel_distance_km"
+        private const val KEY_FUEL_REFILL_COUNT = "fuel_refill_count"
+        private const val KEY_FUEL_STARTED_AT = "fuel_started_at"
     }
 
     var speedUnit: SpeedUnit
@@ -106,4 +114,36 @@ class PreferencesManager(context: Context) {
     var isMediaAccessPromptDismissed: Boolean
         get() = prefs.getBoolean(KEY_MEDIA_ACCESS_PROMPT_DISMISSED, false)
         set(value) = prefs.edit().putBoolean(KEY_MEDIA_ACCESS_PROMPT_DISMISSED, value).apply()
+
+    fun loadFuelMileageState(defaultUnit: com.example.fuel.FuelUnit): com.example.fuel.FuelMileageState {
+        val unit = try {
+            val saved = prefs.getString(KEY_FUEL_UNIT, null)
+            if (saved != null) com.example.fuel.FuelUnit.valueOf(saved) else defaultUnit
+        } catch (_: Exception) {
+            defaultUnit
+        }
+        return com.example.fuel.FuelMileageState(
+            fuelUnit = unit,
+            isTracking = prefs.getBoolean(KEY_FUEL_TRACKING, false),
+            isTankEmptyFinalized = prefs.getBoolean(KEY_FUEL_FINALIZED, false),
+            startFuelLiters = java.lang.Double.longBitsToDouble(prefs.getLong(KEY_FUEL_START_LITERS, java.lang.Double.doubleToRawLongBits(0.0))),
+            addedFuelLiters = java.lang.Double.longBitsToDouble(prefs.getLong(KEY_FUEL_ADDED_LITERS, java.lang.Double.doubleToRawLongBits(0.0))),
+            distanceKm = java.lang.Double.longBitsToDouble(prefs.getLong(KEY_FUEL_DISTANCE_KM, java.lang.Double.doubleToRawLongBits(0.0))),
+            refillCount = prefs.getInt(KEY_FUEL_REFILL_COUNT, 0),
+            sessionStartedAtMs = prefs.getLong(KEY_FUEL_STARTED_AT, 0L)
+        )
+    }
+
+    fun saveFuelMileageState(state: com.example.fuel.FuelMileageState) {
+        prefs.edit()
+            .putString(KEY_FUEL_UNIT, state.fuelUnit.name)
+            .putBoolean(KEY_FUEL_TRACKING, state.isTracking)
+            .putBoolean(KEY_FUEL_FINALIZED, state.isTankEmptyFinalized)
+            .putLong(KEY_FUEL_START_LITERS, java.lang.Double.doubleToRawLongBits(state.startFuelLiters))
+            .putLong(KEY_FUEL_ADDED_LITERS, java.lang.Double.doubleToRawLongBits(state.addedFuelLiters))
+            .putLong(KEY_FUEL_DISTANCE_KM, java.lang.Double.doubleToRawLongBits(state.distanceKm))
+            .putInt(KEY_FUEL_REFILL_COUNT, state.refillCount)
+            .putLong(KEY_FUEL_STARTED_AT, state.sessionStartedAtMs)
+            .apply()
+    }
 }

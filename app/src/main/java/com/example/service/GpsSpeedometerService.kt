@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import com.example.DashPlayerApp
 import com.example.MainActivity
 import com.example.R
+import com.example.fuel.FuelMileageManager
 import com.example.speedometer.SpeedometerState
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -96,7 +97,7 @@ class GpsSpeedometerService : Service(), LocationListener {
         private const val MS_TO_KMH = 3.6f
         private const val MS_TO_MPH = 2.23693629f
 
-        private const val MAX_ACCEPTABLE_ACCURACY_METERS = 25f
+        private const val MAX_ACCEPTABLE_ACCURACY_METERS = 35f
         private const val STATIONARY_SPEED_DEADBAND_MS = 0.45f // ~1.6 km/h
         private const val MAX_PLAUSIBLE_SPEED_MS = 110f // ~396 km/h
         private const val MAX_PLAUSIBLE_ACCEL_MS2 = 15f
@@ -206,6 +207,7 @@ class GpsSpeedometerService : Service(), LocationListener {
             setReferenceCounted(false)
         }
 
+        FuelMileageManager.init(this)
         startDurationTimer()
     }
 
@@ -450,7 +452,7 @@ class GpsSpeedometerService : Service(), LocationListener {
 
         // Calculate incremental trip distance with stationary GPS drift suppression
         var distanceDeltaKm = 0f
-        if (prev != null && speedKmh >= 2.0f) {
+        if (prev != null) {
             val distMeters = location.distanceTo(prev)
             val minMoveThreshold = if (location.hasAccuracy() && prev.hasAccuracy()) {
                 maxOf(1.5f, (location.accuracy + prev.accuracy) * 0.25f)
@@ -459,11 +461,16 @@ class GpsSpeedometerService : Service(), LocationListener {
             }
             // Also guard against GPS teleportation spikes
             val impliedSpeedMs = if (deltaTimeSec > 0f) distMeters / deltaTimeSec else 0f
-            if (distMeters > minMoveThreshold && impliedSpeedMs <= MAX_PLAUSIBLE_SPEED_MS) {
+            val hasValidMovement = speedKmh >= 2.0f || (distMeters >= 15.0f && impliedSpeedMs >= 0.55f)
+            if (hasValidMovement && distMeters > minMoveThreshold && impliedSpeedMs <= MAX_PLAUSIBLE_SPEED_MS) {
                 distanceDeltaKm = distMeters / 1000f
             }
         }
         lastLocation = location
+
+        if (distanceDeltaKm > 0f) {
+            FuelMileageManager.onGpsDistanceDeltaKm(this, distanceDeltaKm.toDouble())
+        }
 
         val newTripDistanceKm = _speedometerState.value.tripDistanceKm + distanceDeltaKm
         val newTripDistanceMiles = newTripDistanceKm * KMH_TO_MPH
@@ -613,6 +620,9 @@ class GpsSpeedometerService : Service(), LocationListener {
                 if (bearing < 0) bearing += 360f
 
                 val distanceDeltaKm = (simSpeedKmh / 3600f) * 0.3f
+                if (distanceDeltaKm > 0f) {
+                    FuelMileageManager.onGpsDistanceDeltaKm(this@GpsSpeedometerService, distanceDeltaKm.toDouble())
+                }
                 val newTripDistKm = _speedometerState.value.tripDistanceKm + distanceDeltaKm
                 val newTripDistMph = newTripDistKm * KMH_TO_MPH
 
