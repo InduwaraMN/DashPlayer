@@ -4,13 +4,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -156,13 +157,15 @@ fun FuelMileageDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Hero Mileage Summary Card
-                    item {
-                        Surface(
+                    Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                             border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
@@ -370,6 +373,16 @@ fun FuelMileageDialog(
                                                 keyboardType = KeyboardType.Decimal,
                                                 imeAction = ImeAction.Done
                                             ),
+                                            keyboardActions = KeyboardActions(
+                                                onDone = {
+                                                    val parsedDist = manualDistanceInput.trim().replace(',', '.').toDoubleOrNull()
+                                                    if (parsedDist != null && parsedDist >= 0.0) {
+                                                        onSetManualDistance(parsedDist)
+                                                        showDistanceEditor = false
+                                                    }
+                                                    focusManager.clearFocus()
+                                                }
+                                            ),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("fuel_distance_input")
@@ -403,59 +416,67 @@ fun FuelMileageDialog(
                                 }
                             }
                         }
-                    }
 
                     // Fuel Amount Input + Quick Presets + Start / Add / Fuel Empty Buttons
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = fuelAmountInput,
-                                onValueChange = { fuelAmountInput = it },
-                                label = { Text("Fuel Amount (${unit.unitLabel})") },
-                                placeholder = { Text("Enter ${unit.unitLabel} (e.g. 25.0)") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.LocalGasStation,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                suffix = {
-                                    Text(
-                                        text = unit.unitLabel,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal,
-                                    imeAction = ImeAction.Done
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("fuel_amount_input")
-                            )
-
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(presets) { preset ->
-                                    AssistChip(
-                                        onClick = { fuelAmountInput = preset.toString() },
-                                        label = {
-                                            Text(
-                                                text = "$preset ${unit.unitLabel}",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("fuel_preset_$preset")
-                                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = fuelAmountInput,
+                            onValueChange = { fuelAmountInput = it },
+                            label = { Text("Fuel Amount (${unit.unitLabel})") },
+                            placeholder = { Text("Enter ${unit.unitLabel} (e.g. 25.0)") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.LocalGasStation,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            trailingIcon = {
+                                if (fuelAmountInput.isNotEmpty()) {
+                                    IconButton(onClick = { fuelAmountInput = "" }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Clear,
+                                            contentDescription = "Clear fuel amount",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { focusManager.clearFocus() }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("fuel_amount_input")
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            presets.forEach { preset ->
+                                AssistChip(
+                                    onClick = { fuelAmountInput = preset.toString() },
+                                    label = {
+                                        Text(
+                                            text = "$preset ${unit.unitLabel}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("fuel_preset_$preset")
+                                )
                             }
+                        }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -531,10 +552,9 @@ fun FuelMileageDialog(
                                 Text("Fuel Empty · Calculate & Save Mileage", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
-                    }
 
                     // Logs Header
-                    item {
+                    Column {
                         HorizontalDivider(
                             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
@@ -566,40 +586,40 @@ fun FuelMileageDialog(
                     }
 
                     if (fuelLogs.isEmpty()) {
-                        item {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.LocalGasStation,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(34.dp)
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "No fuel mileage logs yet",
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Tap Start Fuel Amount, Add Fuel on refills, then Fuel Empty",
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                )
-                            }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocalGasStation,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "No fuel mileage logs yet",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Tap Start Fuel Amount, Add Fuel on refills, then Fuel Empty",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            )
                         }
                     } else {
-                        items(fuelLogs, key = { it.id }) { log ->
-                            FuelLogItemCard(
-                                log = log,
-                                displayUnit = unit,
-                                dateFormat = dateFormat,
-                                onDelete = { onDeleteFuelLog(log.id) }
-                            )
+                        fuelLogs.forEach { log ->
+                            key(log.id) {
+                                FuelLogItemCard(
+                                    log = log,
+                                    displayUnit = unit,
+                                    dateFormat = dateFormat,
+                                    onDelete = { onDeleteFuelLog(log.id) }
+                                )
+                            }
                         }
                     }
                 }

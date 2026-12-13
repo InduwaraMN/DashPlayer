@@ -77,9 +77,14 @@ object YouTubeSyncManager {
     private var lastPauseFromTakeoverMs: Long = 0L
     private var lastTakenOverTrackKey: String = ""
     private var failedInAppTrackKey: String = ""
+    private var handedBackTrackKey: String = ""
     private var userPausedInApp: Boolean = false
     private var candidateVideoIds: List<String> = emptyList()
     private var candidateIndex: Int = 0
+
+    private fun buildTrackKey(state: YouTubeSyncState = _syncState.value): String {
+        return "${state.title}|${state.artistOrChannel}|${state.sourceVideoId}"
+    }
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -313,6 +318,7 @@ object YouTubeSyncManager {
                 userPausedInApp = false
                 failedInAppTrackKey = ""
                 lastTakenOverTrackKey = ""
+                handedBackTrackKey = ""
             }
 
             _syncState.value = _syncState.value.copy(
@@ -385,6 +391,7 @@ object YouTubeSyncManager {
             if (title != prevTitle || _syncState.value.sourcePackage != pkg) {
                 userPausedInApp = false
                 failedInAppTrackKey = ""
+                handedBackTrackKey = ""
             }
             lastExternalPlayingTimestampMs = System.currentTimeMillis()
             _syncState.value = _syncState.value.copy(
@@ -431,6 +438,27 @@ object YouTubeSyncManager {
             // clear paused flag so returning to DashPlayer resumes taking over playback in-app
             if (!isDashboardForeground) {
                 userPausedInApp = false
+            }
+
+            // If user manually hit Play on YouTube PiP / notification after in-app takeover settled,
+            // yield gracefully to external YouTube PiP instead of fighting over audio focus.
+            val currentState = _syncState.value
+            val takeoverSettled = (now - lastPauseFromTakeoverMs) > 2500L
+            if (state.state == PlaybackState.STATE_PLAYING &&
+                currentState.isTakenOverInApp &&
+                takeoverSettled &&
+                (currentState.sourcePackage == PACKAGE_YOUTUBE ||
+                    currentState.sourcePackage == PACKAGE_YOUTUBE_MUSIC ||
+                    currentState.sourcePackage == null)
+            ) {
+                handedBackTrackKey = buildTrackKey(currentState)
+                stopInAppPlayback(resetTakenOver = true)
+                _syncState.value = _syncState.value.copy(
+                    isAppPlaying = true,
+                    currentPositionMs = state.position,
+                    lastUpdateTimeMs = now
+                )
+                return
             }
         }
 
@@ -479,10 +507,11 @@ object YouTubeSyncManager {
 
         if (title.isNotEmpty()) {
             val newTrackKey = "$title|$artist|$directVideoId"
-            val isNewTrack = newTrackKey != lastTakenOverTrackKey
+            val isNewTrack = newTrackKey != lastTakenOverTrackKey && newTrackKey != handedBackTrackKey
             if (isNewTrack) {
                 userPausedInApp = false
                 failedInAppTrackKey = ""
+                handedBackTrackKey = ""
             }
 
             _syncState.value = _syncState.value.copy(
@@ -513,8 +542,8 @@ object YouTubeSyncManager {
         if (state.title.isBlank()) return
         if (userPausedInApp) return
 
-        val currentKey = "${state.title}|${state.artistOrChannel}|${state.sourceVideoId}"
-        if (currentKey == failedInAppTrackKey) return
+        val currentKey = buildTrackKey(state)
+        if (currentKey == failedInAppTrackKey || currentKey == handedBackTrackKey) return
 
         val recentlyPlayingExternally = state.isAppPlaying ||
             (System.currentTimeMillis() - lastExternalPlayingTimestampMs) <= 6000L
@@ -548,11 +577,12 @@ object YouTubeSyncManager {
         }
 
         userPausedInApp = false
-        val trackKey = "${state.title}|${state.artistOrChannel}|${state.sourceVideoId}"
+        val trackKey = buildTrackKey(state)
         lastTakenOverTrackKey = trackKey
         if (onFailureFallback == null) {
-            // Explicit user takeover request retries even if previously failed
+            // Explicit user takeover request retries even if previously failed or handed back
             failedInAppTrackKey = ""
+            handedBackTrackKey = ""
         }
 
         resolveJob?.cancel()
@@ -567,6 +597,12 @@ object YouTubeSyncManager {
                 listOf(directId)
             } else {
                 YouTubeVideoResolver.resolveVideoIds(state.title, state.artistOrChannel)
+            }
+
+            // Bail out cleanly if user switched to Spotify or handed back while resolving
+            if (_syncState.value.isSpotify || trackKey == handedBackTrackKey) {
+                _syncState.value = _syncState.value.copy(isResolvingVideo = false)
+                return@launch
             }
 
             if (resolvedIds.isEmpty()) {
@@ -590,8 +626,15 @@ object YouTubeSyncManager {
             val videoId = resolvedIds.first()
             val startSec = (_syncState.value.currentPositionMs / 1000L).toInt().coerceAtLeast(0)
 
-            // Pause external YouTube / YT Music app so PiP stops competing for audio/focus
+            // Pause external YouTube / YT Music app so PiP stops competing for audio/focus,
+            // then wait briefly so Android processes PiP audio-focus release before WebView starts.
             pauseExternalControllerForTakeover()
+            delay(180)
+
+            if (_syncState.value.isSpotify || trackKey == handedBackTrackKey) {
+                _syncState.value = _syncState.value.copy(isResolvingVideo = false)
+                return@launch
+            }
 
             val showVideo = _syncState.value.sourcePackage != PACKAGE_YOUTUBE_MUSIC
             _syncState.value = _syncState.value.copy(
@@ -611,6 +654,8 @@ object YouTubeSyncManager {
     fun playCustomVideoInApp(context: Context, videoId: String, title: String = "YouTube Video", artist: String = "YouTube") {
         appContext = context.applicationContext
         userPausedInApp = false
+        failedInAppTrackKey = ""
+        handedBackTrackKey = ""
         candidateVideoIds = listOf(videoId)
         candidateIndex = 0
         lastTakenOverTrackKey = "$title|$artist|$videoId"
@@ -638,11 +683,19 @@ object YouTubeSyncManager {
 
     private fun pauseExternalControllerForTakeover() {
         lastPauseFromTakeoverMs = System.currentTimeMillis()
-        try {
-            activeMediaController?.transportControls?.pause()
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not pause external MediaController during takeover", e)
+        if (activeMediaController == null) {
+            MediaNotificationListenerService.refreshActiveSessions()
         }
+        val controller = activeMediaController
+        if (controller != null) {
+            try {
+                controller.transportControls?.pause()
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not pause external MediaController during takeover", e)
+            }
+        }
+        dispatchMediaKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
     }
 
     fun stopInAppPlayback(resetTakenOver: Boolean = true) {
@@ -667,6 +720,9 @@ object YouTubeSyncManager {
         val state = _syncState.value
         val videoId = state.inAppVideoId ?: state.sourceVideoId
         val startSec = (state.currentPositionMs / 1000L).toInt().coerceAtLeast(0)
+        if (state.title.isNotBlank() || state.sourceVideoId != null) {
+            handedBackTrackKey = buildTrackKey(state)
+        }
         stopInAppPlayback(resetTakenOver = true)
         if (state.sourcePackage == PACKAGE_YOUTUBE_MUSIC && videoId == null) {
             openInYouTubeMusic(context)
@@ -718,12 +774,13 @@ object YouTubeSyncManager {
 
         // 3. Try taking over in-app playback for YouTube if enabled and not previously failed;
         //    if resolution fails, immediately fall back to unpausing external controller.
-        val currentKey = "${state.title}|${state.artistOrChannel}|${state.sourceVideoId}"
+        val currentKey = buildTrackKey(state)
         if (!state.isSpotify &&
             state.inAppPlaybackEnabled &&
             (state.title.isNotBlank() || state.sourceVideoId != null) &&
             state.inAppError == null &&
-            currentKey != failedInAppTrackKey
+            currentKey != failedInAppTrackKey &&
+            currentKey != handedBackTrackKey
         ) {
             takeOverPlaybackInApp(onFailureFallback = { resumeExternalController() })
             return
@@ -824,12 +881,39 @@ object YouTubeSyncManager {
         _syncState.value = state
     }
 
+    @VisibleForTesting
+    internal fun simulatePlaybackStateForTesting(
+        playbackStateCode: Int,
+        positionMs: Long = 0L,
+        lastTakeoverElapsedMs: Long? = null
+    ) {
+        if (lastTakeoverElapsedMs != null) {
+            lastPauseFromTakeoverMs = System.currentTimeMillis() - lastTakeoverElapsedMs
+        }
+        val state = PlaybackState.Builder()
+            .setState(playbackStateCode, positionMs, 1f)
+            .build()
+        updatePlaybackState(state)
+    }
+
+    @VisibleForTesting
+    internal fun setDashboardForegroundForTesting(inForeground: Boolean) {
+        isDashboardForeground = inForeground
+    }
+
+    @VisibleForTesting
+    internal fun isTrackHandedBackForTesting(): Boolean {
+        val currentKey = buildTrackKey(_syncState.value)
+        return handedBackTrackKey.isNotEmpty() && handedBackTrackKey == currentKey
+    }
+
     fun skipNext() {
         if (_syncState.value.isSimulated) {
             cycleDemoTrack(forward = true)
             return
         }
         userPausedInApp = false
+        handedBackTrackKey = ""
         try {
             activeMediaController?.transportControls?.skipToNext()
         } catch (e: Exception) {
@@ -843,6 +927,7 @@ object YouTubeSyncManager {
             return
         }
         userPausedInApp = false
+        handedBackTrackKey = ""
         try {
             activeMediaController?.transportControls?.skipToPrevious()
         } catch (e: Exception) {

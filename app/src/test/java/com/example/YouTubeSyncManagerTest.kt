@@ -278,4 +278,111 @@ class YouTubeSyncManagerTest {
             com.example.sync.InAppYouTubePlayer.buildWatchUrl("dQw4w9WgXcQ", 0)
         )
     }
+
+    @Test
+    fun testPipResumeAfterTakeoverYieldsGracefullyWithoutStealingBack() {
+        YouTubeSyncManager.init(app)
+        YouTubeSyncManager.setDashboardForegroundForTesting(true)
+        YouTubeSyncManager.updateStateForTesting(
+            YouTubeSyncState(
+                sourcePackage = YouTubeSyncManager.PACKAGE_YOUTUBE,
+                sourceAppName = "YouTube",
+                title = "Highway Drive",
+                artistOrChannel = "Synthwave",
+                sourceVideoId = "dQw4w9WgXcQ",
+                inAppPlaybackEnabled = true,
+                isTakenOverInApp = true,
+                isInAppPlaying = false,
+                isAppPlaying = false,
+                inAppVideoId = "dQw4w9WgXcQ"
+            )
+        )
+
+        // Simulate user tapping Play on YouTube PiP window after takeover settled (> 2.5s)
+        YouTubeSyncManager.simulatePlaybackStateForTesting(
+            playbackStateCode = android.media.session.PlaybackState.STATE_PLAYING,
+            positionMs = 12_000L,
+            lastTakeoverElapsedMs = 4_000L
+        )
+
+        val state = YouTubeSyncManager.syncState.value
+        assertFalse("DashPlayer should yield in-app takeover when user plays PiP", state.isTakenOverInApp)
+        assertTrue("External YouTube PiP playback should remain active", state.isAppPlaying)
+        assertTrue("Track should remain handed back so PiP isn't stolen back", YouTubeSyncManager.isTrackHandedBackForTesting())
+
+        // Subsequent togglePlayPause while handed back pauses/resumes external PiP cleanly
+        YouTubeSyncManager.togglePlayPause()
+        assertFalse("Pausing should pause external PiP", YouTubeSyncManager.syncState.value.isEffectivelyPlaying)
+
+        YouTubeSyncManager.updateStateForTesting(YouTubeSyncState())
+        YouTubeSyncManager.setDashboardForegroundForTesting(false)
+    }
+
+    @Test
+    fun testHandBackMarksTrackAndDoesNotAutoStealInForeground() {
+        YouTubeSyncManager.init(app)
+        YouTubeSyncManager.setDashboardForegroundForTesting(true)
+        YouTubeSyncManager.updateStateForTesting(
+            YouTubeSyncState(
+                sourcePackage = YouTubeSyncManager.PACKAGE_YOUTUBE,
+                sourceAppName = "YouTube",
+                title = "Night Cruise",
+                artistOrChannel = "Channel",
+                sourceVideoId = "dQw4w9WgXcQ",
+                inAppPlaybackEnabled = true,
+                isTakenOverInApp = true,
+                isInAppPlaying = true,
+                inAppVideoId = "dQw4w9WgXcQ"
+            )
+        )
+
+        YouTubeSyncManager.handBackToYouTubeApp(app)
+        assertFalse(YouTubeSyncManager.syncState.value.isTakenOverInApp)
+        assertTrue(YouTubeSyncManager.isTrackHandedBackForTesting())
+
+        // Simulate YouTube continuing in PiP while DashPlayer returns to foreground
+        YouTubeSyncManager.simulatePlaybackStateForTesting(
+            playbackStateCode = android.media.session.PlaybackState.STATE_PLAYING,
+            positionMs = 5_000L
+        )
+        assertFalse(
+            "YouTube PiP must keep playing when track was handed back to YouTube",
+            YouTubeSyncManager.syncState.value.isTakenOverInApp
+        )
+        assertTrue(YouTubeSyncManager.syncState.value.isAppPlaying)
+
+        YouTubeSyncManager.updateStateForTesting(YouTubeSyncState())
+        YouTubeSyncManager.setDashboardForegroundForTesting(false)
+    }
+
+    @Test
+    fun testInAppPlayerPreservesPendingPlayAcrossTransientAndStartupAudioFocusLoss() {
+        val player = com.example.sync.InAppYouTubePlayer(
+            context = app,
+            onReady = {},
+            onPlayingChanged = {},
+            onProgress = { _, _ -> },
+            onEnded = {},
+            onError = {}
+        )
+        player.loadVideo("dQw4w9WgXcQ", 10)
+        assertTrue(player.isPendingPlayOnReadyForTesting())
+
+        // Transient loss during PiP transition must NOT wipe pendingPlayOnReady
+        player.simulateAudioFocusChangeForTesting(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertTrue("pendingPlayOnReady must stay true across transient loss", player.isPendingPlayOnReadyForTesting())
+        assertTrue("pausedByAudioFocusLoss should be set for resume on gain", player.isPausedByAudioFocusLossForTesting())
+
+        // Regaining audio focus clears pausedByAudioFocusLoss and resumes
+        player.simulateAudioFocusChangeForTesting(android.media.AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(player.isPausedByAudioFocusLossForTesting())
+        assertTrue(player.isPendingPlayOnReadyForTesting())
+
+        // Brief AUDIOFOCUS_LOSS before player ready must schedule recovery rather than aborting playback
+        player.simulateAudioFocusChangeForTesting(android.media.AudioManager.AUDIOFOCUS_LOSS)
+        assertTrue(player.isPendingPlayOnReadyForTesting())
+        assertTrue(player.isPausedByAudioFocusLossForTesting())
+
+        player.release()
+    }
 }

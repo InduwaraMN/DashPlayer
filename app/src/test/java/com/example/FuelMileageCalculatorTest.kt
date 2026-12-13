@@ -115,4 +115,36 @@ class FuelMileageCalculatorTest {
         composeRule.onNodeWithTag("fuel_empty_button").performScrollTo().performClick()
         assertTrue(fuelEmptyCalled)
     }
+
+    @Test
+    fun testTappingFuelAmountInputDoesNotCrash() {
+        var startedAmount: Double? = null
+        val state = FuelMileageState(fuelUnit = FuelUnit.LITERS)
+        composeRule.setContent {
+            FuelMileageDialog(
+                fuelState = state,
+                fuelLogs = emptyList(),
+                onStartFuelAmount = { startedAmount = it },
+                onAddFuel = {},
+                onFuelEmpty = {},
+                onResetSession = {},
+                onChangeFuelUnit = {},
+                onSetManualDistance = {},
+                onDeleteFuelLog = {},
+                onClearAllFuelLogs = {},
+                onDismiss = {}
+            )
+        }
+
+        composeRule.onNodeWithTag("fuel_amount_input")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("fuel_amount_input")
+            .performTextReplacement("28.5")
+        composeRule.onNodeWithTag("start_fuel_button")
+            .performScrollTo()
+            .performClick()
+        assertEquals(28.5, startedAmount ?: 0.0, 0.001)
+    }
 }

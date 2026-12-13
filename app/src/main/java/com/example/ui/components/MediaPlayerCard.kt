@@ -277,6 +277,10 @@ fun MediaPlayerCard(
                                 (parent as? ViewGroup)?.removeView(this)
                             }
                         },
+                        update = { view ->
+                            view.onResume()
+                            view.resumeTimers()
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }

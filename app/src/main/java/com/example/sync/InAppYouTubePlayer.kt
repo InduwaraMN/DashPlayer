@@ -2,6 +2,7 @@ package com.example.sync
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -17,6 +18,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.VisibleForTesting
 
 /**
  * Manages an embedded YouTube IFrame WebView player inside DashPlayer so currently
@@ -44,15 +46,32 @@ class InAppYouTubePlayer(
     private var isPlayerReady = false
     private var isWatchPageFallback = false
     private var usedWatchPageFallback = false
+    private var isCurrentlyPlaying = false
     private var currentVideoId: String? = null
     private var pendingVideoId: String? = null
     private var pendingStartSeconds: Int = 0
     private var pendingPlayOnReady: Boolean = true
     private var pausedByAudioFocusLoss: Boolean = false
+    private var startupFocusRetryCount: Int = 0
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        handleAudioFocusChange(change)
+    }
+
+    private val startupFocusRetryRunnable = Runnable {
+        if (pausedByAudioFocusLoss && pendingPlayOnReady) {
+            pausedByAudioFocusLoss = false
+            play()
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun getOrCreateWebView(viewContext: Context): WebView {
-        webView?.let { return it }
+        webView?.let { existing ->
+            existing.onResume()
+            existing.resumeTimers()
+            return existing
+        }
 
         val view = WebView(viewContext).apply {
             try {
@@ -81,7 +100,11 @@ class InAppYouTubePlayer(
                     "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
             }
 
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun getDefaultVideoPoster(): Bitmap {
+                    return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
@@ -95,12 +118,18 @@ class InAppYouTubePlayer(
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if (view != null && isWatchPageFallback && url != null && url.contains("youtube.com/watch")) {
+                    if (view != null && isWatchPageFallback && url != null &&
+                        (url.contains("youtube.com/watch") ||
+                            url.contains("youtube.com/shorts") ||
+                            url.contains("youtu.be/"))
+                    ) {
                         injectWatchPageBridge(view)
                     }
                 }
             }
             addJavascriptInterface(PlayerJsBridge(), "DashBridge")
+            onResume()
+            resumeTimers()
         }
 
         webView = view
@@ -127,6 +156,10 @@ class InAppYouTubePlayer(
                 <script>
                     var player = null;
                     var progressTimer = null;
+                    var retryTimer = null;
+                    var retryCount = 0;
+                    var userPaused = false;
+                    var autoMutedForStart = false;
                     var initialId = '$initialVideoId';
                     var initialStart = $safeStart;
 
@@ -154,15 +187,42 @@ class InAppYouTubePlayer(
                         });
                     }
 
+                    function scheduleAutoplayRetry() {
+                        if (retryTimer) clearTimeout(retryTimer);
+                        retryTimer = setTimeout(function() {
+                            if (userPaused || !player || typeof player.getPlayerState !== 'function') return;
+                            var st = player.getPlayerState();
+                            if (st === -1 || st === 5) {
+                                retryCount++;
+                                try {
+                                    if (retryCount >= 2 && typeof player.mute === 'function') {
+                                        autoMutedForStart = true;
+                                        player.mute();
+                                    }
+                                    player.playVideo();
+                                } catch(e) {}
+                                if (retryCount < 3) {
+                                    scheduleAutoplayRetry();
+                                }
+                            }
+                        }, 800);
+                    }
+
                     function handleReady(event) {
                         if (window.DashBridge) window.DashBridge.onReady();
-                        if (initialId) {
+                        if (initialId && !userPaused) {
+                            retryCount = 0;
                             try { event.target.playVideo(); } catch(e) {}
+                            scheduleAutoplayRetry();
                         }
                         startProgressPolling();
                     }
 
                     function handleStateChange(event) {
+                        if (event.data === 1 && autoMutedForStart) {
+                            autoMutedForStart = false;
+                            try { if (player && typeof player.unMute === 'function') player.unMute(); } catch(e) {}
+                        }
                         if (window.DashBridge) {
                             window.DashBridge.onStateChange(event.data);
                         }
@@ -192,21 +252,33 @@ class InAppYouTubePlayer(
                     function dashLoadVideo(id, startSec) {
                         initialId = id;
                         initialStart = startSec || 0;
+                        userPaused = false;
+                        retryCount = 0;
                         try {
                             if (player && typeof player.loadVideoById === 'function') {
                                 player.loadVideoById({ videoId: id, startSeconds: startSec || 0 });
+                                player.playVideo();
+                                scheduleAutoplayRetry();
                             }
                         } catch(e) {}
                     }
 
                     function dashPlay() {
+                        userPaused = false;
+                        retryCount = 0;
                         try {
                             if (player && typeof player.playVideo === 'function') {
+                                if (typeof player.isMuted === 'function' && player.isMuted() && !autoMutedForStart) {
+                                    player.unMute();
+                                }
                                 player.playVideo();
+                                scheduleAutoplayRetry();
                             }
                         } catch(e) {}
                     }
                     function dashPause() {
+                        userPaused = true;
+                        if (retryTimer) clearTimeout(retryTimer);
                         try {
                             if (player && typeof player.pauseVideo === 'function') {
                                 player.pauseVideo();
@@ -222,6 +294,8 @@ class InAppYouTubePlayer(
 
         isPlayerReady = false
         isWatchPageFallback = false
+        view.onResume()
+        view.resumeTimers()
         view.loadDataWithBaseURL("$appOrigin/", html, "text/html", "UTF-8", null)
     }
 
@@ -232,6 +306,8 @@ class InAppYouTubePlayer(
         usedWatchPageFallback = true
         pendingPlayOnReady = true
         requestAudioFocus()
+        view.onResume()
+        view.resumeTimers()
         view.loadUrl(buildWatchUrl(videoId, startSeconds))
     }
 
@@ -240,6 +316,7 @@ class InAppYouTubePlayer(
             (function() {
                 if (window.__dashWatchHooked) return;
                 window.__dashWatchHooked = true;
+                window.__dashUserPaused = false;
 
                 try {
                     var style = document.createElement('style');
@@ -250,13 +327,44 @@ class InAppYouTubePlayer(
                         '.related-chips-slot-renderer, ytm-pivot-bar-renderer, .ytm-autonav-bar,',
                         'ytm-mealbar-promo-renderer, .watch-below-the-player { display: none !important; }',
                         'html, body { background: #000 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }',
-                        '#player-container-id { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 9999 !important; background: #000 !important; }',
-                        '#player-container-id video { width: 100% !important; height: 100% !important; object-fit: contain !important; }'
+                        '#player-container-id, ytm-player, #movie_player { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 9999 !important; background: #000 !important; }',
+                        '#player-container-id video, ytm-player video, #movie_player video { width: 100% !important; height: 100% !important; object-fit: contain !important; }'
                     ].join(' ');
                     document.head.appendChild(style);
                 } catch(e) {}
 
                 var hookedVideo = null;
+
+                function tryPlayVideo(v) {
+                    if (!v || window.__dashUserPaused) return;
+                    try {
+                        v.muted = false;
+                        var p = v.play();
+                        if (p && typeof p.catch === 'function') {
+                            p.catch(function() {
+                                var btn = document.querySelector('button[aria-label*="Play" i], .ytp-large-play-button, .ytm-custom-control-button, .player-controls-middle button, .player-controls-content button');
+                                if (btn) {
+                                    try { btn.click(); } catch(e) {}
+                                }
+                                setTimeout(function() {
+                                    if (!window.__dashUserPaused && v.paused) {
+                                        try {
+                                            v.muted = true;
+                                            var mp = v.play();
+                                            if (mp && typeof mp.then === 'function') {
+                                                mp.then(function() {
+                                                    setTimeout(function() {
+                                                        try { v.muted = false; } catch(e) {}
+                                                    }, 300);
+                                                }).catch(function() {});
+                                            }
+                                        } catch(e) {}
+                                    }
+                                }, 180);
+                            });
+                        }
+                    } catch(e) {}
+                }
 
                 function attachToVideo(v) {
                     if (!v || hookedVideo === v) return;
@@ -266,6 +374,9 @@ class InAppYouTubePlayer(
                         if (window.DashBridge) window.DashBridge.onStateChange(1);
                     });
                     v.addEventListener('playing', function() {
+                        if (v.muted && !window.__dashUserPaused) {
+                            try { v.muted = false; } catch(e) {}
+                        }
                         if (window.DashBridge) window.DashBridge.onStateChange(1);
                     });
                     v.addEventListener('pause', function() {
@@ -280,16 +391,7 @@ class InAppYouTubePlayer(
                         }
                     });
 
-                    try {
-                        v.muted = false;
-                        var p = v.play();
-                        if (p && typeof p.catch === 'function') {
-                            p.catch(function() {
-                                var btn = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"], .player-controls-content button');
-                                if (btn) btn.click();
-                            });
-                        }
-                    } catch(e) {}
+                    tryPlayVideo(v);
 
                     if (window.DashBridge) {
                         window.DashBridge.onReady();
@@ -300,22 +402,15 @@ class InAppYouTubePlayer(
                 }
 
                 window.dashPlay = function() {
+                    window.__dashUserPaused = false;
                     var v = hookedVideo || document.querySelector('video');
                     if (v) {
-                        try {
-                            v.muted = false;
-                            var p = v.play();
-                            if (p && typeof p.catch === 'function') {
-                                p.catch(function() {
-                                    var btn = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"]');
-                                    if (btn) btn.click();
-                                });
-                            }
-                        } catch(e) {}
+                        tryPlayVideo(v);
                     }
                 };
 
                 window.dashPause = function() {
+                    window.__dashUserPaused = true;
                     var v = hookedVideo || document.querySelector('video');
                     if (v) {
                         try { v.pause(); } catch(e) {}
@@ -335,12 +430,15 @@ class InAppYouTubePlayer(
                     var v = document.querySelector('video');
                     if (v) {
                         attachToVideo(v);
+                        if (!window.__dashUserPaused && v.paused && attempts <= 10) {
+                            tryPlayVideo(v);
+                        }
                         try {
-                            var unmuteBtn = document.querySelector('.ytp-unmute, button[aria-label*="Unmute"], button[aria-label*="Tap to unmute"]');
+                            var unmuteBtn = document.querySelector('.ytp-unmute, button[aria-label*="Unmute" i], button[aria-label*="Tap to unmute" i]');
                             if (unmuteBtn) unmuteBtn.click();
                         } catch(e) {}
                     }
-                    if ((hookedVideo && attempts > 10) || attempts > 60) {
+                    if ((hookedVideo && !hookedVideo.paused && attempts > 10) || attempts > 60) {
                         clearInterval(poll);
                     }
                 }, 350);
@@ -350,25 +448,33 @@ class InAppYouTubePlayer(
     }
 
     fun loadVideo(videoId: String, startSeconds: Int = 0) {
+        mainHandler.removeCallbacks(startupFocusRetryRunnable)
         currentVideoId = videoId
         pendingVideoId = videoId
         pendingStartSeconds = startSeconds.coerceAtLeast(0)
         pendingPlayOnReady = true
+        pausedByAudioFocusLoss = false
         usedWatchPageFallback = false
+        startupFocusRetryCount = 0
         requestAudioFocus()
 
         mainHandler.post {
             val view = webView
-            if (view != null && isPlayerReady && !isWatchPageFallback) {
-                view.evaluateJavascript("dashLoadVideo('$videoId', $pendingStartSeconds);", null)
-            } else if (view != null) {
-                isWatchPageFallback = false
-                loadHtmlShell(view, videoId, pendingStartSeconds)
+            if (view != null) {
+                view.onResume()
+                view.resumeTimers()
+                if (isPlayerReady && !isWatchPageFallback) {
+                    view.evaluateJavascript("dashLoadVideo('$videoId', $pendingStartSeconds);", null)
+                } else {
+                    isWatchPageFallback = false
+                    loadHtmlShell(view, videoId, pendingStartSeconds)
+                }
             }
         }
     }
 
     fun play() {
+        mainHandler.removeCallbacks(startupFocusRetryRunnable)
         pendingPlayOnReady = true
         pausedByAudioFocusLoss = false
         requestAudioFocus()
@@ -379,6 +485,8 @@ class InAppYouTubePlayer(
                 view.resumeTimers()
                 view.evaluateJavascript("dashPlay();", null)
             } else if (view != null && !pendingVideoId.isNullOrEmpty()) {
+                view.onResume()
+                view.resumeTimers()
                 if (isWatchPageFallback) {
                     loadWatchPageFallback(pendingVideoId!!, pendingStartSeconds)
                 } else {
@@ -389,8 +497,13 @@ class InAppYouTubePlayer(
     }
 
     fun pause() {
+        mainHandler.removeCallbacks(startupFocusRetryRunnable)
         pendingPlayOnReady = false
         pausedByAudioFocusLoss = false
+        pauseWebViewOnly()
+    }
+
+    private fun pauseWebViewOnly() {
         mainHandler.post {
             webView?.evaluateJavascript("dashPause();", null)
         }
@@ -404,6 +517,7 @@ class InAppYouTubePlayer(
     }
 
     fun release() {
+        mainHandler.removeCallbacks(startupFocusRetryRunnable)
         mainHandler.post {
             try {
                 webView?.evaluateJavascript("dashPause();", null)
@@ -413,14 +527,56 @@ class InAppYouTubePlayer(
             isPlayerReady = false
             isWatchPageFallback = false
             usedWatchPageFallback = false
+            isCurrentlyPlaying = false
             currentVideoId = null
             pendingVideoId = null
         }
     }
 
+    private fun handleAudioFocusChange(change: Int) {
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (pendingPlayOnReady || isCurrentlyPlaying) {
+                    pausedByAudioFocusLoss = true
+                }
+                pauseWebViewOnly()
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                if (!isPlayerReady && pendingPlayOnReady && startupFocusRetryCount < 2) {
+                    // YouTube PiP briefly contended for focus while handing off; retry once settled
+                    startupFocusRetryCount++
+                    pausedByAudioFocusLoss = true
+                    pauseWebViewOnly()
+                    mainHandler.removeCallbacks(startupFocusRetryRunnable)
+                    mainHandler.postDelayed(startupFocusRetryRunnable, 450L)
+                } else {
+                    pause()
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                mainHandler.removeCallbacks(startupFocusRetryRunnable)
+                if (pausedByAudioFocusLoss) {
+                    pausedByAudioFocusLoss = false
+                    play()
+                }
+            }
+        }
+    }
+
+    @VisibleForTesting
+    internal fun simulateAudioFocusChangeForTesting(change: Int) {
+        handleAudioFocusChange(change)
+    }
+
+    @VisibleForTesting
+    internal fun isPendingPlayOnReadyForTesting(): Boolean = pendingPlayOnReady
+
+    @VisibleForTesting
+    internal fun isPausedByAudioFocusLossForTesting(): Boolean = pausedByAudioFocusLoss
+
     private fun requestAudioFocus() {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (audioFocusRequest == null) {
                     val attrs = AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -429,49 +585,20 @@ class InAppYouTubePlayer(
                     audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                         .setAudioAttributes(attrs)
                         .setAcceptsDelayedFocusGain(true)
-                        .setOnAudioFocusChangeListener { change ->
-                            when (change) {
-                                AudioManager.AUDIOFOCUS_LOSS,
-                                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                                    if (pendingPlayOnReady) {
-                                        pausedByAudioFocusLoss = true
-                                    }
-                                    pause()
-                                }
-                                AudioManager.AUDIOFOCUS_GAIN -> {
-                                    if (pausedByAudioFocusLoss) {
-                                        pausedByAudioFocusLoss = false
-                                        play()
-                                    }
-                                }
-                            }
-                        }
+                        .setOnAudioFocusChangeListener(focusChangeListener)
                         .build()
                 }
                 audioFocusRequest?.let { audioManager?.requestAudioFocus(it) }
             } else {
                 @Suppress("DEPRECATION")
                 audioManager?.requestAudioFocus(
-                    { change ->
-                        when (change) {
-                            AudioManager.AUDIOFOCUS_LOSS,
-                            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                                if (pendingPlayOnReady) {
-                                    pausedByAudioFocusLoss = true
-                                }
-                                pause()
-                            }
-                            AudioManager.AUDIOFOCUS_GAIN -> {
-                                if (pausedByAudioFocusLoss) {
-                                    pausedByAudioFocusLoss = false
-                                    play()
-                                }
-                            }
-                        }
-                    },
+                    focusChangeListener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN
                 )
+            }
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) {
+                pausedByAudioFocusLoss = true
             }
         } catch (_: Exception) {}
     }
@@ -497,11 +624,17 @@ class InAppYouTubePlayer(
             mainHandler.post {
                 when (state) {
                     1 -> {
+                        isCurrentlyPlaying = true
+                        pausedByAudioFocusLoss = false
                         requestAudioFocus()
                         onPlayingChanged.invoke(true)
                     }
-                    2 -> onPlayingChanged.invoke(false)
+                    2 -> {
+                        isCurrentlyPlaying = false
+                        onPlayingChanged.invoke(false)
+                    }
                     0 -> {
+                        isCurrentlyPlaying = false
                         onPlayingChanged.invoke(false)
                         onEnded.invoke()
                     }
