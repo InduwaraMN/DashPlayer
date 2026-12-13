@@ -459,16 +459,14 @@ class InAppYouTubePlayer(
         requestAudioFocus()
 
         mainHandler.post {
-            val view = webView
-            if (view != null) {
-                view.onResume()
-                view.resumeTimers()
-                if (isPlayerReady && !isWatchPageFallback) {
-                    view.evaluateJavascript("dashLoadVideo('$videoId', $pendingStartSeconds);", null)
-                } else {
-                    isWatchPageFallback = false
-                    loadHtmlShell(view, videoId, pendingStartSeconds)
-                }
+            val view = webView ?: getOrCreateWebView(context)
+            view.onResume()
+            view.resumeTimers()
+            if (isPlayerReady && !isWatchPageFallback) {
+                view.evaluateJavascript("dashLoadVideo('$videoId', $pendingStartSeconds);", null)
+            } else {
+                isWatchPageFallback = false
+                loadHtmlShell(view, videoId, pendingStartSeconds)
             }
         }
     }
@@ -479,7 +477,7 @@ class InAppYouTubePlayer(
         pausedByAudioFocusLoss = false
         requestAudioFocus()
         mainHandler.post {
-            val view = webView
+            val view = webView ?: if (!pendingVideoId.isNullOrEmpty()) getOrCreateWebView(context) else null
             if (view != null && isPlayerReady) {
                 view.onResume()
                 view.resumeTimers()

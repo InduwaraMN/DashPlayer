@@ -169,6 +169,7 @@ fun MediaPlayerCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+
                     if (isInAppActive) {
                         FilledTonalIconButton(
                             onClick = { onToggleShowInAppVideo?.invoke() ?: YouTubeSyncManager.toggleShowInAppVideo() },
@@ -755,7 +756,7 @@ fun MediaPlayerCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Quick Driving Mix Shortcuts (opens in Spotify or YouTube based on active source)
+            // Quick Driving Mix Shortcuts (opens in Spotify when Spotify active, or YouTube)
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()

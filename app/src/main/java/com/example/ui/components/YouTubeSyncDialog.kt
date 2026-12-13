@@ -143,7 +143,7 @@ fun YouTubeSyncDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // Prominent Media / Notification Access Action right below status chips
                 if (!syncState.hasNotificationPermission) {

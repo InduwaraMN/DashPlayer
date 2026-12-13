@@ -77,6 +77,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         sbn?.let {
+            if (it.packageName == packageName) return
             YouTubeSyncManager.updateFromNotification(it, this)
             if (YouTubeSyncManager.isSupportedMediaPackage(it.packageName)) {
                 queryActiveSessions()
@@ -87,15 +88,17 @@ class MediaNotificationListenerService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
         sbn?.let {
+            if (it.packageName == packageName) return
             YouTubeSyncManager.onNotificationRemoved(it)
         }
     }
 
     private fun findAndAttachBestController(controllers: List<MediaController>?) {
-        if (controllers.isNullOrEmpty()) return
+        val externalControllers = controllers?.filter { it.packageName != packageName }
+        if (externalControllers.isNullOrEmpty()) return
 
         // 1. Prefer any supported app (Spotify, YouTube, YT Music) that is actively playing right now
-        val playingSupported = controllers.firstOrNull {
+        val playingSupported = externalControllers.firstOrNull {
             YouTubeSyncManager.isSupportedMediaPackage(it.packageName) && isControllerPlaying(it)
         }
         if (playingSupported != null) {
@@ -104,7 +107,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
         }
 
         // 2. Otherwise prefer any other actively playing media session
-        val playingOther = controllers.firstOrNull { isControllerPlaying(it) }
+        val playingOther = externalControllers.firstOrNull { isControllerPlaying(it) }
         if (playingOther != null) {
             YouTubeSyncManager.setActiveController(playingOther)
             return
@@ -114,7 +117,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
         //    keep the currently attached session if it is still present so unpause keeps working.
         val currentPkg = YouTubeSyncManager.getActiveControllerPackage()
         if (currentPkg != null) {
-            val currentStillPresent = controllers.firstOrNull { it.packageName == currentPkg }
+            val currentStillPresent = externalControllers.firstOrNull { it.packageName == currentPkg }
             if (currentStillPresent != null) {
                 YouTubeSyncManager.setActiveController(currentStillPresent)
                 return
@@ -122,7 +125,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
         }
 
         // 4. Fallback to any available supported controller (Spotify / YouTube / YT Music)
-        val anySupported = controllers.firstOrNull {
+        val anySupported = externalControllers.firstOrNull {
             YouTubeSyncManager.isSupportedMediaPackage(it.packageName)
         }
         if (anySupported != null) {
@@ -131,7 +134,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
         }
 
         // 5. General media session fallback
-        controllers.firstOrNull()?.let {
+        externalControllers.firstOrNull()?.let {
             YouTubeSyncManager.setActiveController(it)
         }
     }

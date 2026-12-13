@@ -107,8 +107,9 @@ object YouTubeSyncManager {
     }
 
     fun init(context: Context) {
+        val appCtx = context.applicationContext
         if (appContext == null) {
-            appContext = context.applicationContext
+            appContext = appCtx
         }
     }
 
@@ -296,6 +297,7 @@ object YouTubeSyncManager {
     }
 
     fun setActiveController(controller: MediaController?) {
+        if (controller != null && controller.packageName == appContext?.packageName) return
         if (activeMediaController == controller) return
 
         try {
@@ -343,6 +345,7 @@ object YouTubeSyncManager {
     fun updateFromNotification(sbn: StatusBarNotification, context: Context) {
         appContext = context.applicationContext
         val pkg = sbn.packageName ?: return
+        if (pkg == context.packageName) return
         if (!isSupportedMediaPackage(pkg)) return
 
         val extras = sbn.notification.extras ?: return
@@ -668,6 +671,7 @@ object YouTubeSyncManager {
             sourceVideoId = videoId,
             title = title,
             artistOrChannel = artist,
+            albumOrCategory = "In-App Player",
             isSimulated = false,
             isTakenOverInApp = true,
             isInAppPlaying = true,
